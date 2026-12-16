@@ -165,6 +165,13 @@ def test_dynamic_solid_hue_and_narrow_compaction_and_hidden_na() -> None:
     bar_grad = bar.render_bar(50.0, width=4, used_pct_for_color=85.0, color=True, bar_style="gradient")
     assert bar_grad.count("\033[38;2;") == 3  # 2 distinct gradient block hues + track gray
 
+    # Preset themes produce distinct RGB outputs and invalid env theme falls back safely
+    cyber_rgb = bar.usage_rgb(50.0, theme="cyberpunk")
+    ocean_rgb = bar.usage_rgb(50.0, theme="ocean")
+    assert cyber_rgb != ocean_rgb
+    assert bar.resolve_theme("nonexistent-theme").name == "antigravity"
+    assert bar.main(["--list-themes"]) == 0
+
     # 256-color fallback emits standard xterm-256 sequences
     colored_256 = bar.format_statusline(snap, color=True, color_mode="256", columns=120)
     assert "\033[38;5;" in colored_256

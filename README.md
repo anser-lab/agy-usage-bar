@@ -64,14 +64,16 @@ agy-usage-bar --watch 10
 agy-usage-bar --once --all-groups
 agy-usage-bar --once --json
 
-# Toggle solid-hue bars, used-% mode, or 256-color fallback
-agy-usage-bar --once --bar-style solid --mode used --color-mode 256
+# Toggle solid-hue bars, preset themes, used-% mode, or 256-color fallback
+agy-usage-bar --list-themes
+agy-usage-bar --once --theme cyberpunk --bar-style solid --mode used --color-mode 256
 ```
 
 ### Environment Variables
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
+| `AGY_BAR_THEME` | `antigravity` | Color preset (`antigravity`, `traffic`, `cyberpunk`, `ocean`, `mono`) |
 | `AGY_BAR_STYLE` | `gradient` | Bar fill style (`gradient` or `solid`) |
 | `AGY_BAR_MODE` | `remaining` | Quota bar display (`remaining` or `used`) |
 | `AGY_BAR_WIDTH` | `6` | Default bar width in wide terminals |

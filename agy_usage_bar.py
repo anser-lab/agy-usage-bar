@@ -36,24 +36,97 @@ DEFAULT_COLD_START_TIMEOUT_SECONDS = 3.5
 DEFAULT_SYNC_INTERVAL_SECONDS = 15.0
 EPOCH_PREFIX = "1970-01-01"
 
-# Vibrant Google / Antigravity logo spectrum stops
-LOGO_GRADIENT: tuple[tuple[int, int, int], ...] = (
-    (66, 133, 244),   # Electric Blue (#4285F4)
-    (34, 211, 238),   # Bright Cyan   (#22D3EE)
-    (52, 211, 153),   # Emerald       (#34D399)
-    (251, 188, 5),    # Vivid Gold    (#FBBC05)
-    (234, 67, 53),    # Coral Red     (#EA4335)
-)
+@dataclass(frozen=True)
+class ThemePreset:
+    name: str
+    description: str
+    logo_gradient: tuple[tuple[int, int, int], ...]
+    usage_gradient: tuple[tuple[float, tuple[int, int, int]], ...]
+    accent_rgb: tuple[int, int, int]
 
-# Smooth usage progression stops keyed by fraction of quota/context consumed (0.0 -> 1.0)
-USAGE_GRADIENT: tuple[tuple[float, tuple[int, int, int]], ...] = (
-    (0.00, (52, 211, 153)),   # Fresh: Emerald (#34D399)
-    (0.25, (34, 211, 238)),   # Light: Electric Cyan (#22D3EE)
-    (0.45, (66, 133, 244)),   # Moderate: Google Blue (#4285F4)
-    (0.68, (251, 188, 5)),    # Elevated: Vivid Gold (#FBBC05)
-    (0.84, (255, 115, 29)),   # High: Vibrant Tangerine (#FF731D)
-    (1.00, (234, 67, 53)),    # Critical: Coral Red (#EA4335)
-)
+
+THEME_PRESETS: dict[str, ThemePreset] = {
+    "antigravity": ThemePreset(
+        name="antigravity",
+        description="Google AI / Antigravity vibrant spectrum (Emerald -> Cyan -> Blue -> Gold -> Tangerine -> Red)",
+        logo_gradient=(
+            (66, 133, 244),
+            (34, 211, 238),
+            (52, 211, 153),
+            (251, 188, 5),
+            (234, 67, 53),
+        ),
+        usage_gradient=(
+            (0.00, (52, 211, 153)),
+            (0.25, (34, 211, 238)),
+            (0.45, (66, 133, 244)),
+            (0.68, (251, 188, 5)),
+            (0.84, (255, 115, 29)),
+            (1.00, (234, 67, 53)),
+        ),
+        accent_rgb=(66, 133, 244),
+    ),
+    "traffic": ThemePreset(
+        name="traffic",
+        description="Classic status lights (Green -> Amber -> Red)",
+        logo_gradient=((34, 197, 94), (56, 189, 248)),
+        usage_gradient=(
+            (0.00, (34, 197, 94)),
+            (0.55, (34, 197, 94)),
+            (0.70, (245, 158, 11)),
+            (0.85, (239, 68, 68)),
+            (1.00, (220, 38, 38)),
+        ),
+        accent_rgb=(56, 189, 248),
+    ),
+    "cyberpunk": ThemePreset(
+        name="cyberpunk",
+        description="Neon synthwave (Mint -> Cyan -> Violet -> Hot Pink -> Crimson)",
+        logo_gradient=((0, 245, 212), (155, 93, 229), (241, 91, 181)),
+        usage_gradient=(
+            (0.00, (0, 245, 212)),
+            (0.30, (0, 187, 249)),
+            (0.58, (155, 93, 229)),
+            (0.80, (241, 91, 181)),
+            (1.00, (255, 42, 109)),
+        ),
+        accent_rgb=(0, 187, 249),
+    ),
+    "ocean": ThemePreset(
+        name="ocean",
+        description="Deep-sea cool tones shifting to warm coral on high usage",
+        logo_gradient=((37, 99, 235), (56, 189, 248), (45, 212, 191)),
+        usage_gradient=(
+            (0.00, (45, 212, 191)),
+            (0.35, (56, 189, 248)),
+            (0.60, (59, 130, 246)),
+            (0.80, (99, 102, 241)),
+            (1.00, (251, 113, 133)),
+        ),
+        accent_rgb=(45, 212, 191),
+    ),
+    "mono": ThemePreset(
+        name="mono",
+        description="Minimal silver/white scale with warm alert tip above 85%",
+        logo_gradient=((244, 244, 245), (161, 161, 170)),
+        usage_gradient=(
+            (0.00, (212, 212, 216)),
+            (0.55, (161, 161, 170)),
+            (0.80, (250, 250, 250)),
+            (0.90, (245, 158, 11)),
+            (1.00, (239, 68, 68)),
+        ),
+        accent_rgb=(161, 161, 170),
+    ),
+}
+
+LOGO_GRADIENT = THEME_PRESETS["antigravity"].logo_gradient
+USAGE_GRADIENT = THEME_PRESETS["antigravity"].usage_gradient
+
+
+def resolve_theme(name: str | None = None) -> ThemePreset:
+    key = (name or os.getenv("AGY_BAR_THEME", "antigravity")).strip().lower()
+    return THEME_PRESETS.get(key, THEME_PRESETS["antigravity"])
 
 
 @dataclass
@@ -215,23 +288,32 @@ def _lerp_rgb(c1: tuple[int, int, int], c2: tuple[int, int, int], t: float) -> t
     )
 
 
-def usage_rgb(used_pct: float) -> tuple[int, int, int]:
-    """Interpolates a vibrant RGB color from USAGE_GRADIENT based on % consumed (0..100)."""
+def usage_rgb(used_pct: float, *, theme: str | ThemePreset = "antigravity") -> tuple[int, int, int]:
+    """Interpolates a vibrant RGB color from the selected preset theme based on % consumed (0..100)."""
+    preset = theme if isinstance(theme, ThemePreset) else resolve_theme(theme)
+    stops = preset.usage_gradient
     frac = max(0.0, min(1.0, used_pct / 100.0))
-    for i in range(len(USAGE_GRADIENT) - 1):
-        p0, c0 = USAGE_GRADIENT[i]
-        p1, c1 = USAGE_GRADIENT[i + 1]
+    for i in range(len(stops) - 1):
+        p0, c0 = stops[i]
+        p1, c1 = stops[i + 1]
         if frac <= p1:
             span = max(1e-6, p1 - p0)
             return _lerp_rgb(c0, c1, (frac - p0) / span)
-    return USAGE_GRADIENT[-1][1]
+    return stops[-1][1]
 
 
-def colorize_gradient_text(text: str, *, color: bool = True, color_mode: str = "truecolor") -> str:
+def colorize_gradient_text(
+    text: str,
+    *,
+    color: bool = True,
+    color_mode: str = "truecolor",
+    theme: str | ThemePreset = "antigravity",
+) -> str:
     if not color or not text:
         return text
+    preset = theme if isinstance(theme, ThemePreset) else resolve_theme(theme)
     n = len(text)
-    stops = LOGO_GRADIENT
+    stops = preset.logo_gradient
     out: list[str] = [BOLD]
     for i, ch in enumerate(text):
         pos = (i / max(1, n - 1)) * (len(stops) - 1)
@@ -250,6 +332,7 @@ def render_bar(
     color: bool = False,
     color_mode: str = "truecolor",
     bar_style: str = "gradient",
+    theme: str | ThemePreset = "antigravity",
 ) -> str:
     """Renders a progress bar using either a dynamic gradient sweep or a solid consumption hue."""
     clamped = max(0.0, min(100.0, pct))
@@ -264,7 +347,7 @@ def render_bar(
     blocks: list[str] = []
     if filled > 0:
         if bar_style == "solid" or filled == 1:
-            hue = _fg_rgb(usage_rgb(target_used), color_mode=color_mode)
+            hue = _fg_rgb(usage_rgb(target_used, theme=theme), color_mode=color_mode)
             blocks.append(f"{hue}{'█' * filled}")
         else:
             start_used = max(0.0, target_used - 35.0)
@@ -272,7 +355,7 @@ def render_bar(
             for i in range(filled):
                 t = i / (filled - 1)
                 step_used = start_used + (end_used - start_used) * t
-                blocks.append(f"{_fg_rgb(usage_rgb(step_used), color_mode=color_mode)}█")
+                blocks.append(f"{_fg_rgb(usage_rgb(step_used, theme=theme), color_mode=color_mode)}█")
     if empty > 0:
         blocks.append(f"{TRACK_GRAY}{'░' * empty}")
     blocks.append(RESET)
@@ -682,8 +765,10 @@ def format_statusline(
     color: bool = True,
     color_mode: str = "truecolor",
     bar_style: str = "gradient",
+    theme: str | ThemePreset = "antigravity",
     columns: int | None = None,
 ) -> str:
+    preset = theme if isinstance(theme, ThemePreset) else resolve_theme(theme)
     cols = columns if columns is not None else _terminal_columns()
     compact_level = 2 if cols < 78 else (1 if cols < 115 else 0)
     eff_width = min(bar_width, 4) if compact_level >= 1 else bar_width
@@ -693,7 +778,7 @@ def format_statusline(
 
     display_model = _compact_model_name(snap.model_name, compact_level)
     badge = f"✦ {display_model}" if color else display_model
-    model_str = colorize_gradient_text(badge, color=color, color_mode=color_mode)
+    model_str = colorize_gradient_text(badge, color=color, color_mode=color_mode, theme=preset)
 
     pills: list[str] = []
     if snap.plan_tier and compact_level == 0:
@@ -708,7 +793,7 @@ def format_statusline(
     parts.append(model_str)
 
     if snap.ctx_used_pct is not None:
-        hue = _fg_rgb(usage_rgb(snap.ctx_used_pct), color_mode=color_mode) if color else ""
+        hue = _fg_rgb(usage_rgb(snap.ctx_used_pct, theme=preset), color_mode=color_mode) if color else ""
         end_c = RESET if color else ""
         if compact_level >= 2:
             parts.append(f"ctx {BOLD if color else ''}{hue}{snap.ctx_used_pct:.0f}%{end_c}")
@@ -720,6 +805,7 @@ def format_statusline(
                 color=color,
                 color_mode=color_mode,
                 bar_style=bar_style,
+                theme=preset,
             )
             tok_hint = ""
             if cols >= 130 and snap.ctx_tokens is not None and snap.ctx_limit:
@@ -729,7 +815,7 @@ def format_statusline(
 
     def _fmt_bucket(label: str, b: BucketMetric) -> str:
         val = b.used_pct if mode == "used" else b.remaining_pct
-        hue = _fg_rgb(usage_rgb(b.used_pct), color_mode=color_mode) if color else ""
+        hue = _fg_rgb(usage_rgb(b.used_pct, theme=preset), color_mode=color_mode) if color else ""
         bar = render_bar(
             val,
             width=eff_width,
@@ -737,6 +823,7 @@ def format_statusline(
             color=color,
             color_mode=color_mode,
             bar_style=bar_style,
+            theme=preset,
         )
         if compact_level == 0:
             cd = f" {DIM}({b.countdown}){RESET}" if (b.countdown and color) else (f" ({b.countdown})" if b.countdown else "")
@@ -755,7 +842,8 @@ def format_statusline(
         loc = snap.workspace_name
         if snap.git_branch and cols >= 115:
             loc = f"{loc}:{snap.git_branch}"
-        parts.append(f"{BLUE}{loc}{RESET}" if color else loc)
+        accent = _fg_rgb(preset.accent_rgb, color_mode=color_mode) if color else ""
+        parts.append(f"{accent}{loc}{RESET}" if color else loc)
 
     return sep.join(parts)
 
@@ -869,6 +957,31 @@ def run_doctor() -> int:
     return 0 if agy_bin else 1
 
 
+def list_themes_preview(*, color: bool = True, color_mode: str = "truecolor", bar_style: str = "gradient") -> int:
+    sample = UsageSnapshot(
+        model_name="Gemini 4 Hydrogen",
+        plan_tier="Pro",
+        effort="high",
+        mode="auto",
+        workspace_name="project",
+        ctx_used_pct=42.0,
+        quota_5h=BucketMetric("5h", 74.0, 26.0, countdown="1h49m"),
+        quota_7d=BucketMetric("7d", 18.0, 82.0, countdown="6d20h"),
+    )
+    for name, preset in THEME_PRESETS.items():
+        rendered = format_statusline(
+            sample,
+            color=color,
+            color_mode=color_mode,
+            bar_style=bar_style,
+            theme=preset,
+            columns=120,
+        )
+        print(f"{name:<12} {preset.description}")
+        print(f"  {rendered}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Antigravity CLI (agy) usage status bar")
     parser.add_argument("--once", action="store_true", help="Fetch fresh quota and print once")
@@ -876,6 +989,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--refresh", action="store_true", help="Force synchronous quota refresh")
     parser.add_argument("--all-groups", action="store_true", help="Include all quota groups when printing")
     parser.add_argument("--doctor", action="store_true", help="Check agy CLI, quota output, and cache health")
+    parser.add_argument("--list-themes", action="store_true", help="Preview available color preset themes")
     parser.add_argument("--json", action="store_true", help="Emit structured JSON snapshot")
     parser.add_argument("--mode", choices=("remaining", "used"), default=os.getenv("AGY_BAR_MODE", "remaining"))
     parser.add_argument("--width", type=int, default=int(os.getenv("AGY_BAR_WIDTH", "6")))
@@ -891,6 +1005,12 @@ def main(argv: list[str] | None = None) -> int:
         choices=("gradient", "solid"),
         default=os.getenv("AGY_BAR_STYLE", "gradient"),
         help="Bar fill style: gradient sweep or solid hue (default: gradient)",
+    )
+    parser.add_argument(
+        "--theme",
+        choices=tuple(THEME_PRESETS.keys()),
+        default=resolve_theme().name,
+        help="Color preset theme (default: antigravity)",
     )
     parser.add_argument("--refresh-cache-only", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--sync-file", type=str, help=argparse.SUPPRESS)
@@ -913,6 +1033,9 @@ def main(argv: list[str] | None = None) -> int:
         return run_doctor()
 
     use_color = not args.no_color and os.getenv("NO_COLOR", "") == ""
+    if args.list_themes:
+        return list_themes_preview(color=use_color, color_mode=args.color_mode, bar_style=args.bar_style)
+
     ttl = float(os.getenv("AGY_USAGE_TTL_SECONDS", str(DEFAULT_CACHE_TTL_SECONDS)))
     cold_timeout = float(os.getenv("AGY_COLD_START_TIMEOUT_SECONDS", str(DEFAULT_COLD_START_TIMEOUT_SECONDS)))
 
@@ -933,6 +1056,7 @@ def main(argv: list[str] | None = None) -> int:
             color=use_color,
             color_mode=args.color_mode,
             bar_style=args.bar_style,
+            theme=args.theme,
         )
         if args.all_groups and quota_payload:
             extras: list[str] = []
