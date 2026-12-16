@@ -4,15 +4,27 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agy-usage-bar"
-version = "0.2.0"
+version = "0.3.0"
 description = "Vibrant, dynamic Antigravity CLI (agy) usage status bar with optional FastAPI telemetry viewer"
 readme = "README.md"
-license = "MIT"
+license = { text = "MIT" }
 requires-python = ">=3.11"
 authors = [
     { name = "anser-lab", email = "hello.anser@gmail.com" },
 ]
 keywords = ["antigravity", "agy", "cli", "statusline", "usage", "quota"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: System :: Monitoring",
+    "Topic :: Terminals",
+]
 dependencies = []
 
 [project.optional-dependencies]

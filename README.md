@@ -9,16 +9,16 @@ Renders live **context window (`ctx`)**, **5-hour session (`5h`)**, and **7-day 
 ## Features
 
 - **Zero external runtime dependencies:** Core CLI ([`agy_usage_bar.py`](agy_usage_bar.py)) uses Python 3.11+ standard library only.
-- **Vibrant Antigravity palette:**
-  - `✦ Model` badge renders with the Antigravity spectrum gradient (`#4285F4` → `#22D3EE` → `#34D399` → `#FBBC05` → `#EA4335`).
-  - Usage bars shift smoothly across Emerald → Cyan → Google Blue → Vivid Gold → Tangerine → Coral Red as consumption increases.
-  - Toggleable bar fill style (`--bar-style gradient|solid`, default `gradient`) and color depth (`--color-mode truecolor|256`).
-- **Non-blocking quota caching:**
+- **Vibrant Antigravity palette & 1/8th smooth bars:**
+  - `✦ Model` badge renders with the active theme gradient (default Antigravity spectrum `#4285F4` → `#22D3EE` → `#34D399` → `#FBBC05` → `#EA4335`).
+  - Usage bars use **1/8th sub-block precision** (`▏▎▍▌▋▊▉█`) across both `gradient` and `solid` fills (`--bar-precision smooth|coarse`), shifting dynamically across 5 built-in themes.
+  - Persistent config (`~/.config/agy-usage-bar/config.json`) via `--set-theme`, `--set-style`, `--set-mode`, `--set-precision`, and `--set-format` (`CLI > Env > Config > Default` precedence).
+- **Non-blocking quota caching & burn-rate intelligence:**
   - `ctx %`, model, `effort · mode`, and git branch update immediately from `agy`'s `statusLine` `stdin` payload.
-  - `5h` and `7d` quotas cache `agy usage --json` in `~/.cache/agy-usage-bar/quota.json` (`25s` default TTL, `15s` lockfile guard) with a bounded `3.5s` cold-start fetch and detached async background refreshes thereafter.
-  - Gracefully omits `5h`/`7d` when unavailable (e.g., Google Workspace or raw `GEMINI_API_KEY` accounts).
-- **Split-screen responsive:** Inspects ancestor PTY descriptors to auto-compact bars and labels at `< 115` and `< 78` columns so `ctx`, `5h`, and `7d` stay visible in split panes.
-- **Optional FastAPI + SQLite telemetry viewer (`[viewer]`):** Sync cross-project CLI snapshots to a local strict-CSP web monitor.
+  - `5h` and `7d` quotas cache `agy usage --json` in `~/.cache/agy-usage-bar/quota.json` (`25s` default TTL, `15s` lockfile guard) with a bounded `3.5s` cold-start fetch and detached async refreshes thereafter.
+  - Tracks bounded rolling samples (`history.json`) to compute burn rate (`%/hr`) and exhaustion ETA vs. reset window, surfacing a terse `▲` alert on inline bars (conservative `>= 3` samples / `>= 5m` guardrail, plus immediate `ctx >= 85%`) and full burn telemetry in `--watch` / `--json`.
+- **Cross-platform & multi-format responsive:** Inspects Linux `/proc` and macOS/BSD `ps`/TTY descriptors to auto-compact bars at `< 115` and `< 78` columns, plus native `--format tmux` (`#[fg=#...]`), `starship`, and `plain` outputs.
+- **Optional FastAPI + SQLite telemetry viewer (`[viewer]`):** Strict-CSP dashboard featuring inline SVG trend sparklines, per-workspace rollups (`GET /usage/workspaces`), and a live theme switcher.
 
 ## Color Themes & Bar Styles
 
@@ -35,7 +35,15 @@ agy-usage-bar --once --theme cyberpunk
 agy-usage-bar --once --theme ocean --bar-style solid
 ```
 
-To set defaults for `agy`'s status line, export `AGY_BAR_THEME` or `AGY_BAR_STYLE` in your shell profile (`~/.bashrc` / `~/.zshrc`):
+To persist settings cleanly for `agy`'s status line without editing shell RC files, use the `--set-*` flags (written to `~/.config/agy-usage-bar/config.json`; precedence is `CLI > Env > Config > Default`):
+
+```bash
+agy-usage-bar --set-theme cyberpunk
+agy-usage-bar --set-style solid
+agy-usage-bar --set-precision coarse   # switch back from 1/8th sub-blocks to whole █ blocks
+```
+
+Or override via shell environment variables (`~/.bashrc` / `~/.zshrc`):
 
 ```bash
 export AGY_BAR_THEME="cyberpunk"   # antigravity | traffic | cyberpunk | ocean | mono
@@ -90,9 +98,10 @@ agy-usage-bar --watch 10
 agy-usage-bar --once --all-groups
 agy-usage-bar --once --json
 
-# Toggle solid-hue bars, preset themes, used-% mode, or 256-color fallback
+# Toggle solid-hue bars, coarse blocks, preset themes, used-% mode, or tmux/starship formats
 agy-usage-bar --list-themes
-agy-usage-bar --once --theme cyberpunk --bar-style solid --mode used --color-mode 256
+agy-usage-bar --once --theme cyberpunk --bar-style solid --bar-precision coarse --mode used
+agy-usage-bar --once --format tmux
 ```
 
 ### Environment Variables
@@ -101,12 +110,15 @@ agy-usage-bar --once --theme cyberpunk --bar-style solid --mode used --color-mod
 | :--- | :--- | :--- |
 | `AGY_BAR_THEME` | `antigravity` | Color preset (`antigravity`, `traffic`, `cyberpunk`, `ocean`, `mono`) |
 | `AGY_BAR_STYLE` | `gradient` | Bar fill style (`gradient` or `solid`) |
+| `AGY_BAR_PRECISION` | `smooth` | Block precision (`smooth` 1/8th sub-blocks or `coarse` whole blocks) |
 | `AGY_BAR_MODE` | `remaining` | Quota bar display (`remaining` or `used`) |
 | `AGY_BAR_WIDTH` | `6` | Default bar width in wide terminals |
 | `AGY_BAR_COLOR_MODE` | `truecolor` | ANSI color depth (`truecolor` or `256`) |
+| `AGY_BAR_FORMAT` | `agy` | Output format (`agy`, `tmux`, `starship`, or `plain`) |
+| `AGY_USAGE_CONFIG_FILE` | `~/.config/agy-usage-bar/config.json` | Persistent JSON config file path |
 | `AGY_USAGE_TTL_SECONDS` | `25` | Cache TTL before triggering async quota refresh |
 | `AGY_COLD_START_TIMEOUT_SECONDS` | `3.5` | Max wait on cold-start cache miss |
-| `AGY_USAGE_CACHE_DIR` | `~/.cache/agy-usage-bar` | Cache and lockfile directory |
+| `AGY_USAGE_CACHE_DIR` | `~/.cache/agy-usage-bar` | Cache, lockfile, and burn-rate history directory |
 | `AGY_USAGE_SYNC_URL` | *(unset)* | Optional `POST /usage/snapshots` endpoint |
 | `AGY_USAGE_SYNC_API_KEY` | *(unset)* | Optional `X-API-Key` header for remote sync |
 | `NO_COLOR` | *(unset)* | Set non-empty to disable ANSI colors |
@@ -126,7 +138,7 @@ Enable background snapshot syncing in your shell profile (`~/.bashrc` / `~/.zshr
 export AGY_USAGE_SYNC_URL="http://127.0.0.1:8000/usage/snapshots"
 ```
 
-Open `http://127.0.0.1:8000` to view active workspaces, models, context usage, `5h`/`7d` quotas, and snapshot history across projects. Non-loopback binds (`BIND_HOST=0.0.0.0`) fail closed unless `API_KEY` or `TENANT_API_KEYS` is set.
+Open `http://127.0.0.1:8000` to view inline SVG trend sparklines (`ctx`, `5h`, `7d`), per-workspace rollups (`GET /usage/workspaces`), theme switching (`Antigravity`, `Cyberpunk`, `Ocean`, `Traffic`, `Mono`), and snapshot history across projects. Non-loopback binds (`BIND_HOST=0.0.0.0`) fail closed unless `API_KEY` or `TENANT_API_KEYS` is set.
 
 ## Development & Testing
 

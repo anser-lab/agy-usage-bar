@@ -44,9 +44,21 @@
   </section>
 
   <section class="control-bar" aria-label="Viewer Controls">
-    <div class="field field-key">
-      <label for="apiKey">X-API-KEY (OPTIONAL ON LOOPBACK)</label>
-      <input id="apiKey" type="password" placeholder="enter key if remote" autocomplete="off" />
+    <div class="control-fields">
+      <div class="field field-key">
+        <label for="apiKey">X-API-KEY (OPTIONAL ON LOOPBACK)</label>
+        <input id="apiKey" type="password" placeholder="enter key if remote" autocomplete="off" />
+      </div>
+      <div class="field field-theme">
+        <label for="themeSelect">THEME</label>
+        <select id="themeSelect" aria-label="UI Theme">
+          <option value="antigravity">ANTIGRAVITY</option>
+          <option value="cyberpunk">CYBERPUNK</option>
+          <option value="ocean">OCEAN</option>
+          <option value="traffic">TRAFFIC</option>
+          <option value="mono">MONO</option>
+        </select>
+      </div>
     </div>
     <div class="actions">
       <button id="refreshBtn" class="btn-primary" type="button">REFRESH NOW</button>
@@ -54,6 +66,22 @@
   </section>
 
   <main class="container">
+    <section class="panel" aria-label="Usage Trends">
+      <div class="panel-head">
+        <h2>USAGE TRENDS (CHRONOLOGICAL)</h2>
+        <span id="trendsWindow" class="mono">0 SAMPLES</span>
+      </div>
+      <div id="trendsGrid" class="trends-grid"></div>
+    </section>
+
+    <section class="panel" aria-label="Workspace Rollups">
+      <div class="panel-head">
+        <h2>PER-WORKSPACE ROLLUPS</h2>
+        <span id="workspacesCount" class="mono">0 WORKSPACES</span>
+      </div>
+      <div id="workspacesBox" class="workspaces-grid"></div>
+    </section>
+
     <section class="panel">
       <div class="panel-head">
         <h2>RECENT CLI SNAPSHOTS ACROSS PROJECTS</h2>

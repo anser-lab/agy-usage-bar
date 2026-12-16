@@ -1,5 +1,15 @@
 const $ = (id) => document.getElementById(id);
 
+const SVG_NS = "http://www.w3.org/2000/svg";
+const THEME_KEY = "agy_viewer_theme";
+const VALID_THEMES = new Set(["antigravity", "cyberpunk", "ocean", "traffic", "mono"]);
+
+const TREND_METRICS = [
+  { key: "ctx_used_pct", label: "CONTEXT USED (%)", cls: "spark-ctx" },
+  { key: "quota_5h_remaining_pct", label: "5H REMAINING (%)", cls: "spark-5h" },
+  { key: "quota_7d_remaining_pct", label: "7D REMAINING (%)", cls: "spark-7d" },
+];
+
 const headers = () => {
   const h = { "Content-Type": "application/json" };
   const k = $("apiKey").value.trim();
@@ -38,21 +48,247 @@ function formatCountdownShort(isoStr) {
   return ` (${mins}m)`;
 }
 
+function applyTheme(theme) {
+  const chosen = VALID_THEMES.has(theme) ? theme : "antigravity";
+  document.documentElement.setAttribute("data-theme", chosen);
+  const select = $("themeSelect");
+  if (select && select.value !== chosen) {
+    select.value = chosen;
+  }
+  try {
+    window.localStorage.setItem(THEME_KEY, chosen);
+  } catch (_err) {
+    // Ignore storage errors in restricted contexts.
+  }
+}
+
+function initTheme() {
+  let saved = "antigravity";
+  try {
+    const raw = window.localStorage.getItem(THEME_KEY);
+    if (raw && VALID_THEMES.has(raw)) saved = raw;
+  } catch (_err) {
+    saved = "antigravity";
+  }
+  applyTheme(saved);
+  const select = $("themeSelect");
+  if (select) {
+    select.addEventListener("change", (ev) => {
+      applyTheme(ev.target.value);
+    });
+  }
+}
+
+function svgEl(tag, attrs) {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    el.setAttribute(k, String(v));
+  }
+  return el;
+}
+
+function pctToY(pct) {
+  const clamped = Math.max(0, Math.min(100, pct));
+  return 60 - (clamped / 100) * 52;
+}
+
+function buildSparklineSvg(values, metricLabel, metricCls) {
+  const svg = svgEl("svg", {
+    class: `sparkline ${metricCls}`,
+    viewBox: "0 0 280 64",
+    role: "img",
+    "aria-label": `${metricLabel} sparkline`,
+  });
+
+  svg.append(
+    svgEl("line", { class: "spark-grid", x1: 0, y1: 32, x2: 280, y2: 32 }),
+    svgEl("line", { class: "spark-grid", x1: 0, y1: 60, x2: 280, y2: 60 })
+  );
+
+  if (values.length === 0) {
+    const emptyText = svgEl("text", {
+      class: "spark-empty",
+      x: 140,
+      y: 36,
+      "text-anchor": "middle",
+    });
+    emptyText.textContent = "NO SAMPLES";
+    svg.append(emptyText);
+    return svg;
+  }
+
+  if (values.length === 1) {
+    const y = pctToY(values[0]).toFixed(1);
+    svg.append(
+      svgEl("polyline", { class: "spark-line", points: `4,${y} 276,${y}` }),
+      svgEl("circle", { class: "spark-dot", cx: 140, cy: y, r: 3.5 })
+    );
+    return svg;
+  }
+
+  const coords = values.map((val, idx) => {
+    const x = (4 + (idx / (values.length - 1)) * 272).toFixed(1);
+    const y = pctToY(val).toFixed(1);
+    return [x, y];
+  });
+  const linePoints = coords.map(([x, y]) => `${x},${y}`).join(" ");
+  const areaPoints = `4,60 ${linePoints} 276,60`;
+  const [lastX, lastY] = coords[coords.length - 1];
+
+  svg.append(
+    svgEl("polygon", { class: "spark-area", points: areaPoints }),
+    svgEl("polyline", { class: "spark-line", points: linePoints }),
+    svgEl("circle", { class: "spark-dot", cx: lastX, cy: lastY, r: 3 })
+  );
+  return svg;
+}
+
+function renderTrends(snaps) {
+  const grid = $("trendsGrid");
+  if (!grid) return;
+  clearEl(grid);
+
+  const chrono = [...snaps].reverse();
+  const winEl = $("trendsWindow");
+  if (winEl) winEl.textContent = `${chrono.length} SAMPLES`;
+
+  for (const metric of TREND_METRICS) {
+    const vals = [];
+    for (const s of chrono) {
+      const raw = s[metric.key];
+      if (raw != null && Number.isFinite(Number(raw))) {
+        vals.push(Number(raw));
+      }
+    }
+
+    const card = document.createElement("div");
+    card.className = "trend-card";
+
+    const head = document.createElement("div");
+    head.className = "trend-head";
+
+    const title = document.createElement("span");
+    title.className = "trend-title";
+    title.textContent = metric.label;
+
+    const latestSpan = document.createElement("span");
+    latestSpan.className = "trend-latest mono";
+    const latestVal = vals.length ? vals[vals.length - 1] : null;
+    latestSpan.textContent = latestVal != null ? `${latestVal.toFixed(0)}%` : "--";
+    head.append(title, latestSpan);
+
+    const svg = buildSparklineSvg(vals, metric.label, metric.cls);
+
+    const stats = document.createElement("div");
+    stats.className = "trend-stats mono";
+    const minSpan = document.createElement("span");
+    const maxSpan = document.createElement("span");
+    const curSpan = document.createElement("span");
+    if (vals.length) {
+      const minVal = Math.min(...vals);
+      const maxVal = Math.max(...vals);
+      minSpan.textContent = `MIN ${minVal.toFixed(0)}%`;
+      maxSpan.textContent = `MAX ${maxVal.toFixed(0)}%`;
+      curSpan.textContent = `LATEST ${latestVal.toFixed(0)}%`;
+    } else {
+      minSpan.textContent = "MIN --";
+      maxSpan.textContent = "MAX --";
+      curSpan.textContent = "LATEST --";
+    }
+    stats.append(minSpan, maxSpan, curSpan);
+
+    card.append(head, svg, stats);
+    grid.appendChild(card);
+  }
+}
+
+function renderWorkspaces(workspaces) {
+  const box = $("workspacesBox");
+  if (!box) return;
+  clearEl(box);
+
+  const countEl = $("workspacesCount");
+  if (countEl) countEl.textContent = `${workspaces.length} WORKSPACES`;
+
+  if (!workspaces.length) {
+    const empty = document.createElement("div");
+    empty.className = "empty-note";
+    empty.textContent = "No workspace rollups recorded yet.";
+    box.appendChild(empty);
+    return;
+  }
+
+  for (const w of workspaces) {
+    const card = document.createElement("div");
+    card.className = "workspace-card";
+
+    const title = document.createElement("div");
+    title.className = "workspace-title";
+    title.textContent = w.workspace_name || "global";
+
+    const meta = document.createElement("div");
+    meta.className = "card-meta";
+    if (w.git_branch) {
+      meta.append(makeBadge(w.git_branch, "muted"));
+    }
+    meta.append(
+      makeBadge(w.model_name || "Antigravity", "muted"),
+      makeBadge(`${w.snapshot_count} SNAPS`, "muted")
+    );
+    if (w.latest_quota_5h_remaining_pct != null) {
+      meta.append(
+        makeBadge(
+          `5H ${Number(w.latest_quota_5h_remaining_pct).toFixed(0)}%`,
+          quotaClass(w.latest_quota_5h_remaining_pct)
+        )
+      );
+    }
+    if (w.latest_quota_7d_remaining_pct != null) {
+      meta.append(
+        makeBadge(
+          `7D ${Number(w.latest_quota_7d_remaining_pct).toFixed(0)}%`,
+          quotaClass(w.latest_quota_7d_remaining_pct)
+        )
+      );
+    }
+
+    const body = document.createElement("div");
+    body.className = "card-body mono";
+    const latestCtx = w.latest_ctx_used_pct != null ? `${Number(w.latest_ctx_used_pct).toFixed(0)}%` : "--";
+    const avgCtx = w.avg_ctx_used_pct != null ? `${Number(w.avg_ctx_used_pct).toFixed(0)}%` : "--";
+    body.textContent = `ctx latest ${latestCtx} | avg ${avgCtx} | ${w.last_recorded_at || "--"}`;
+
+    card.append(title, meta, body);
+    box.appendChild(card);
+  }
+}
+
 function updateClock() {
   $("utcClock").textContent = new Date().toISOString().slice(11, 19) + "Z";
 }
 updateClock();
 setInterval(updateClock, 1000);
+initTheme();
+renderTrends([]);
 
 async function refreshUsage() {
   try {
-    const res = await fetch("/usage/history?limit=30", { headers: headers() });
-    if (!res.ok) {
-      $("syncState").textContent = `ERR ${res.status}`;
+    const reqHeaders = headers();
+    const [histRes, wsRes] = await Promise.all([
+      fetch("/usage/history?limit=30", { headers: reqHeaders }),
+      fetch("/usage/workspaces?limit=50", { headers: reqHeaders }),
+    ]);
+
+    if (!histRes.ok || !wsRes.ok) {
+      const code = !histRes.ok ? histRes.status : wsRes.status;
+      $("syncState").textContent = `ERR ${code}`;
       return;
     }
-    const data = await res.json();
-    const snaps = data.snapshots || [];
+
+    const [histData, wsData] = await Promise.all([histRes.json(), wsRes.json()]);
+    const snaps = histData.snapshots || [];
+    const workspaces = wsData.workspaces || [];
+
     $("syncState").textContent = "LIVE";
     $("historyCount").textContent = `${snaps.length} RECORDS`;
 
@@ -67,6 +303,9 @@ async function refreshUsage() {
       const q7 = s.quota_7d_remaining_pct != null ? `${Number(s.quota_7d_remaining_pct).toFixed(0)}%${formatCountdownShort(s.quota_7d_reset_at)}` : "N/A";
       $("cliQuotas").textContent = `${q5} / ${q7}`;
     }
+
+    renderTrends(snaps);
+    renderWorkspaces(workspaces);
 
     const box = $("historyBox");
     clearEl(box);

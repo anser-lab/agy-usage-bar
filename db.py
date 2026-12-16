@@ -198,3 +198,57 @@ class UsageDB:
             return [UsageSnapshotRecord.model_validate(dict(r)).model_dump() for r in rows]
         finally:
             conn.close()
+
+    def list_workspace_rollups(
+        self,
+        *,
+        tenant_id: str = "default",
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """Aggregate usage snapshots per workspace for a single tenant, newest first."""
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                """
+                WITH scoped AS (
+                    SELECT
+                        id,
+                        CASE WHEN TRIM(workspace_name) = '' THEN 'global' ELSE workspace_name END AS ws_name,
+                        git_branch,
+                        model_name,
+                        ctx_used_pct,
+                        quota_5h_remaining_pct,
+                        quota_7d_remaining_pct,
+                        recorded_at
+                    FROM usage_snapshots
+                    WHERE tenant_id = ?
+                ),
+                agg AS (
+                    SELECT
+                        ws_name,
+                        COUNT(*) AS snapshot_count,
+                        AVG(ctx_used_pct) AS avg_ctx_used_pct,
+                        MAX(id) AS max_id
+                    FROM scoped
+                    GROUP BY ws_name
+                )
+                SELECT
+                    a.ws_name AS workspace_name,
+                    s.git_branch AS git_branch,
+                    s.model_name AS model_name,
+                    a.snapshot_count AS snapshot_count,
+                    a.avg_ctx_used_pct AS avg_ctx_used_pct,
+                    s.ctx_used_pct AS latest_ctx_used_pct,
+                    s.quota_5h_remaining_pct AS latest_quota_5h_remaining_pct,
+                    s.quota_7d_remaining_pct AS latest_quota_7d_remaining_pct,
+                    s.recorded_at AS last_recorded_at
+                FROM agg a
+                JOIN scoped s ON s.id = a.max_id
+                ORDER BY a.max_id DESC
+                LIMIT ?
+                """,
+                (tenant_id, limit),
+            ).fetchall()
+            return [dict(r) for r in rows]
+        finally:
+            conn.close()

@@ -223,3 +223,11 @@ def list_usage_history(
     tenant_id: str = Depends(require_tenant),
 ) -> dict:
     return {"tenant_id": tenant_id, "snapshots": state.db.list_usage_snapshots(tenant_id=tenant_id, limit=limit)}
+
+
+@app.get("/usage/workspaces", dependencies=[Depends(enforce_rate_limit)])
+def list_usage_workspaces(
+    limit: int = Query(default=50, ge=1, le=200),
+    tenant_id: str = Depends(require_tenant),
+) -> dict:
+    return {"tenant_id": tenant_id, "workspaces": state.db.list_workspace_rollups(tenant_id=tenant_id, limit=limit)}

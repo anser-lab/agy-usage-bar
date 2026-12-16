@@ -35,6 +35,24 @@ DEFAULT_CACHE_TTL_SECONDS = 25.0
 DEFAULT_COLD_START_TIMEOUT_SECONDS = 3.5
 DEFAULT_SYNC_INTERVAL_SECONDS = 15.0
 EPOCH_PREFIX = "1970-01-01"
+SUB_BLOCKS = (" ", "▏", "▎", "▍", "▌", "▋", "▊", "▉", "█")
+MAX_HISTORY_SAMPLES = 64
+
+VALID_MODES = ("remaining", "used")
+VALID_COLOR_MODES = ("truecolor", "256")
+VALID_BAR_STYLES = ("gradient", "solid")
+VALID_BAR_PRECISIONS = ("smooth", "coarse")
+VALID_FORMATS = ("agy", "tmux", "starship", "plain")
+
+DEFAULT_SETTINGS: dict[str, Any] = {
+    "theme": "antigravity",
+    "bar_style": "gradient",
+    "mode": "remaining",
+    "width": 6,
+    "color_mode": "truecolor",
+    "bar_precision": "smooth",
+    "format": "agy",
+}
 
 @dataclass(frozen=True)
 class ThemePreset:
@@ -139,6 +157,13 @@ class BucketMetric:
 
 
 @dataclass
+class BucketPace:
+    burn_rate_pct_per_hr: float
+    projected_exhaust_seconds: float | None
+    pace_warning: bool
+
+
+@dataclass
 class UsageSnapshot:
     model_name: str = "Antigravity"
     plan_tier: str | None = None
@@ -155,6 +180,9 @@ class UsageSnapshot:
     quota_7d: BucketMetric | None = None
     quota_source: str = "none"
     recorded_at: str = ""
+    pace_5h: BucketPace | None = None
+    pace_7d: BucketPace | None = None
+    ctx_warning: bool = False
 
 
 def _cache_dir() -> Path:
@@ -164,6 +192,78 @@ def _cache_dir() -> Path:
     xdg = os.getenv("XDG_CACHE_HOME", "").strip()
     base = Path(xdg).expanduser() if xdg else Path.home() / ".cache"
     return base / "agy-usage-bar"
+
+
+def _config_file() -> Path:
+    raw = os.getenv("AGY_USAGE_CONFIG_FILE", "").strip()
+    if raw:
+        return Path(raw).expanduser()
+    xdg = os.getenv("XDG_CONFIG_HOME", "").strip()
+    base = Path(xdg).expanduser() if xdg else Path.home() / ".config"
+    return base / "agy-usage-bar" / "config.json"
+
+
+def load_config(config_file: Path | None = None) -> dict[str, Any]:
+    """Loads persistent JSON settings safely, returning {} if missing or malformed."""
+    path = config_file or _config_file()
+    if not path.is_file():
+        return {}
+    try:
+        parsed = json.loads(path.read_text(encoding="utf-8"))
+        return parsed if isinstance(parsed, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_config(updates: dict[str, Any], config_file: Path | None = None) -> Path:
+    """Updates persistent config.json while preserving unrelated existing keys."""
+    path = config_file or _config_file()
+    merged = {**load_config(path), **updates}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.parent / f"{path.name}.{os.getpid()}.tmp"
+    tmp.write_text(json.dumps(merged, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(path)
+    return path
+
+
+def resolve_settings(args: argparse.Namespace, *, config: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Resolves settings with precedence: CLI flags > Environment variables > Config file > Built-in defaults."""
+    cfg = load_config() if config is None else config
+    specs: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
+        ("theme", "theme", "AGY_BAR_THEME", tuple(THEME_PRESETS.keys())),
+        ("bar_style", "bar_style", "AGY_BAR_STYLE", VALID_BAR_STYLES),
+        ("mode", "mode", "AGY_BAR_MODE", VALID_MODES),
+        ("color_mode", "color_mode", "AGY_BAR_COLOR_MODE", VALID_COLOR_MODES),
+        ("bar_precision", "bar_precision", "AGY_BAR_PRECISION", VALID_BAR_PRECISIONS),
+        ("format", "format", "AGY_BAR_FORMAT", VALID_FORMATS),
+    )
+    resolved: dict[str, Any] = {}
+    for key, cli_attr, env_name, choices in specs:
+        cli_val = getattr(args, cli_attr, None)
+        env_val = os.getenv(env_name, "").strip() or None
+        cfg_val = cfg.get(key)
+        chosen: str | None = None
+        for candidate in (cli_val, env_val, cfg_val):
+            if candidate is not None:
+                norm = str(candidate).strip().lower()
+                if norm:
+                    chosen = norm if norm in choices else str(DEFAULT_SETTINGS[key])
+                    break
+        resolved[key] = chosen if chosen is not None else str(DEFAULT_SETTINGS[key])
+
+    width_val: int | None = None
+    for candidate in (getattr(args, "width", None), os.getenv("AGY_BAR_WIDTH", "").strip() or None, cfg.get("width")):
+        if candidate is None or isinstance(candidate, bool):
+            continue
+        try:
+            parsed = int(candidate)
+            if parsed > 0:
+                width_val = parsed
+                break
+        except (TypeError, ValueError):
+            continue
+    resolved["width"] = width_val if width_val is not None else int(DEFAULT_SETTINGS["width"])
+    return resolved
 
 
 def _find_agy_binary() -> str | None:
@@ -192,6 +292,64 @@ def _parent_pid(pid: int) -> int | None:
         return None
 
 
+def _bsd_pty_columns() -> int | None:
+    """Walks ancestor PIDs via `ps` on macOS/BSD to query the controlling TTY width."""
+    pid: int | None = os.getpid()
+    for _ in range(6):
+        if not pid or pid <= 1:
+            break
+        try:
+            proc = subprocess.run(
+                ["ps", "-o", "ppid=,tty=", "-p", str(pid)],
+                capture_output=True,
+                text=True,
+                timeout=0.5,
+                check=False,
+            )
+        except Exception:
+            break
+        if proc.returncode != 0 or not proc.stdout.strip():
+            break
+        fields = proc.stdout.strip().split()
+        if len(fields) < 2:
+            break
+        ppid_raw, tty_name = fields[0], fields[1]
+        if tty_name not in ("?", "??", "-", ""):
+            tty_path = tty_name if tty_name.startswith("/dev/") else f"/dev/{tty_name}"
+            try:
+                fd = os.open(tty_path, os.O_RDONLY)
+                try:
+                    cols = os.get_terminal_size(fd).columns
+                    if cols > 0:
+                        return cols
+                finally:
+                    os.close(fd)
+            except OSError:
+                for stty_flag in ("-f", "-F"):
+                    try:
+                        stty = subprocess.run(
+                            ["stty", stty_flag, tty_path, "size"],
+                            capture_output=True,
+                            text=True,
+                            timeout=0.5,
+                            check=False,
+                        )
+                        if stty.returncode == 0:
+                            parts = stty.stdout.strip().split()
+                            if len(parts) == 2 and parts[1].isdigit() and int(parts[1]) > 0:
+                                return int(parts[1])
+                    except Exception:
+                        pass
+        try:
+            ppid = int(ppid_raw)
+        except ValueError:
+            break
+        if ppid <= 1 or ppid == pid:
+            break
+        pid = ppid
+    return None
+
+
 def _terminal_columns() -> int:
     raw_cols = os.getenv("COLUMNS", "").strip()
     if raw_cols.isdigit() and int(raw_cols) > 0:
@@ -216,6 +374,9 @@ def _terminal_columns() -> int:
             except OSError:
                 pass
         pid = _parent_pid(pid)
+    bsd_cols = _bsd_pty_columns()
+    if bsd_cols is not None:
+        return bsd_cols
     try:
         fd = os.open("/dev/tty", os.O_RDONLY)
         try:
@@ -241,15 +402,13 @@ def parse_iso_utc(raw: str | None) -> datetime | None:
     return dt.astimezone(timezone.utc)
 
 
-def format_countdown(reset_time: str | None, *, now: datetime | None = None) -> str | None:
-    target = parse_iso_utc(reset_time)
-    if target is None:
-        return None
-    ref = now or datetime.now(timezone.utc)
-    delta_secs = int((target - ref).total_seconds())
-    if delta_secs <= 0:
+def _format_duration_secs(delta_secs: float | int | None) -> str:
+    if delta_secs is None:
+        return "?"
+    secs = int(delta_secs)
+    if secs <= 0:
         return "now"
-    days, rem = divmod(delta_secs, 86_400)
+    days, rem = divmod(secs, 86_400)
     hours, rem = divmod(rem, 3_600)
     mins, _ = divmod(rem, 60)
     if days > 0:
@@ -259,6 +418,14 @@ def format_countdown(reset_time: str | None, *, now: datetime | None = None) -> 
     if mins > 0:
         return f"{mins}m"
     return "<1m"
+
+
+def format_countdown(reset_time: str | None, *, now: datetime | None = None) -> str | None:
+    target = parse_iso_utc(reset_time)
+    if target is None:
+        return None
+    ref = now or datetime.now(timezone.utc)
+    return _format_duration_secs((target - ref).total_seconds())
 
 
 def format_compact_tokens(count: int | None) -> str | None:
@@ -271,8 +438,22 @@ def format_compact_tokens(count: int | None) -> str | None:
     return str(count)
 
 
-def _fg_rgb(rgb: tuple[int, int, int], *, color_mode: str = "truecolor") -> str:
+def _style_tokens(output_format: str = "agy") -> tuple[str, str, str, str]:
+    """Returns (bold, dim, track_gray, reset) formatting tokens for the active output format."""
+    if output_format == "tmux":
+        return ("#[bold]", "#[fg=#6b7280]", "#[fg=#4b5563]", "#[default]")
+    return (BOLD, DIM, TRACK_GRAY, RESET)
+
+
+def _fg_rgb(
+    rgb: tuple[int, int, int],
+    *,
+    color_mode: str = "truecolor",
+    output_format: str = "agy",
+) -> str:
     r, g, b = rgb
+    if output_format == "tmux":
+        return f"#[fg=#{r:02x}{g:02x}{b:02x}]"
     if color_mode == "256":
         idx = 16 + (36 * round(r * 5 / 255)) + (6 * round(g * 5 / 255)) + round(b * 5 / 255)
         return f"\033[38;5;{idx}m"
@@ -308,19 +489,21 @@ def colorize_gradient_text(
     color: bool = True,
     color_mode: str = "truecolor",
     theme: str | ThemePreset = "antigravity",
+    output_format: str = "agy",
 ) -> str:
-    if not color or not text:
+    if output_format == "plain" or not color or not text:
         return text
     preset = theme if isinstance(theme, ThemePreset) else resolve_theme(theme)
+    bold, _, _, reset = _style_tokens(output_format)
     n = len(text)
     stops = preset.logo_gradient
-    out: list[str] = [BOLD]
+    out: list[str] = [bold]
     for i, ch in enumerate(text):
         pos = (i / max(1, n - 1)) * (len(stops) - 1)
         idx = min(len(stops) - 2, int(pos))
         rgb = _lerp_rgb(stops[idx], stops[idx + 1], pos - idx)
-        out.append(f"{_fg_rgb(rgb, color_mode=color_mode)}{ch}")
-    out.append(RESET)
+        out.append(f"{_fg_rgb(rgb, color_mode=color_mode, output_format=output_format)}{ch}")
+    out.append(reset)
     return "".join(out)
 
 
@@ -333,32 +516,49 @@ def render_bar(
     color_mode: str = "truecolor",
     bar_style: str = "gradient",
     theme: str | ThemePreset = "antigravity",
+    precision: str = "smooth",
+    output_format: str = "agy",
 ) -> str:
-    """Renders a progress bar using either a dynamic gradient sweep or a solid consumption hue."""
+    """Renders a progress bar with 1/8th smooth or coarse blocks in gradient or solid hue."""
+    if width <= 0:
+        return ""
     clamped = max(0.0, min(100.0, pct))
-    filled = int(round((clamped / 100.0) * width))
-    if clamped > 0 and filled == 0 and width > 0:
-        filled = 1
-    empty = width - filled
-    if not color:
-        return ("█" * filled) + ("░" * empty)
+    if precision == "coarse":
+        full_blocks = int(round((clamped / 100.0) * width))
+        if clamped > 0 and full_blocks == 0:
+            full_blocks = 1
+        partial_idx = 0
+    else:
+        total_eighths = width * 8
+        filled_eighths = max(0, min(total_eighths, int(round((clamped / 100.0) * total_eighths))))
+        full_blocks = filled_eighths // 8
+        partial_idx = filled_eighths % 8
 
+    glyphs = ["█"] * full_blocks + ([SUB_BLOCKS[partial_idx]] if partial_idx > 0 else [])
+    empty = max(0, width - len(glyphs))
+
+    if output_format == "plain" or not color:
+        return "".join(glyphs) + ("░" * empty)
+
+    _, _, track_gray, reset = _style_tokens(output_format)
     target_used = clamped if used_pct_for_color is None else max(0.0, min(100.0, used_pct_for_color))
     blocks: list[str] = []
-    if filled > 0:
-        if bar_style == "solid" or filled == 1:
-            hue = _fg_rgb(usage_rgb(target_used, theme=theme), color_mode=color_mode)
-            blocks.append(f"{hue}{'█' * filled}")
+    filled_cells = len(glyphs)
+    if filled_cells > 0:
+        if bar_style == "solid" or filled_cells == 1:
+            hue = _fg_rgb(usage_rgb(target_used, theme=theme), color_mode=color_mode, output_format=output_format)
+            blocks.append(f"{hue}{''.join(glyphs)}")
         else:
             start_used = max(0.0, target_used - 35.0)
             end_used = min(100.0, max(target_used, 22.0))
-            for i in range(filled):
-                t = i / (filled - 1)
+            for i, glyph in enumerate(glyphs):
+                t = i / (filled_cells - 1)
                 step_used = start_used + (end_used - start_used) * t
-                blocks.append(f"{_fg_rgb(usage_rgb(step_used, theme=theme), color_mode=color_mode)}█")
+                hue = _fg_rgb(usage_rgb(step_used, theme=theme), color_mode=color_mode, output_format=output_format)
+                blocks.append(f"{hue}{glyph}")
     if empty > 0:
-        blocks.append(f"{TRACK_GRAY}{'░' * empty}")
-    blocks.append(RESET)
+        blocks.append(f"{track_gray}{'░' * empty}")
+    blocks.append(reset)
     return "".join(blocks)
 
 
@@ -635,12 +835,171 @@ def _detect_git_branch(workspace_path: str | None) -> str | None:
     return None
 
 
+def _history_file(cache_dir: Path | None = None) -> Path:
+    return (cache_dir or _cache_dir()) / "history.json"
+
+
+def load_quota_history(cache_dir: Path | None = None) -> dict[str, list[dict[str, Any]]]:
+    """Loads bounded quota sample history safely, returning empty lists on error."""
+    path = _history_file(cache_dir)
+    if not path.is_file():
+        return {"5h": [], "7d": []}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return {"5h": [], "7d": []}
+    if not isinstance(raw, dict):
+        return {"5h": [], "7d": []}
+    out: dict[str, list[dict[str, Any]]] = {"5h": [], "7d": []}
+    for key in ("5h", "7d"):
+        entries = raw.get(key)
+        if isinstance(entries, list):
+            out[key] = [
+                e
+                for e in entries
+                if isinstance(e, dict)
+                and isinstance(e.get("ts"), (int, float))
+                and isinstance(e.get("remaining_pct"), (int, float))
+            ][-MAX_HISTORY_SAMPLES:]
+    return out
+
+
+def _is_quota_rollover(prev: dict[str, Any], new_rem: float, new_reset_time: str | None) -> bool:
+    prev_rem = float(prev.get("remaining_pct", 0.0))
+    if new_rem > prev_rem + 5.0:
+        return True
+    prev_dt = parse_iso_utc(prev.get("reset_time"))
+    new_dt = parse_iso_utc(new_reset_time)
+    if prev_dt is not None and new_dt is not None:
+        if (new_dt - prev_dt).total_seconds() > 300.0:
+            return True
+    return False
+
+
+def _append_bucket_sample(
+    samples: list[dict[str, Any]],
+    *,
+    ts: float,
+    remaining_pct: float,
+    reset_time: str | None,
+) -> tuple[list[dict[str, Any]], bool]:
+    updated = list(samples)
+    if updated and _is_quota_rollover(updated[-1], remaining_pct, reset_time):
+        updated = []
+
+    should_append = False
+    if not updated:
+        should_append = True
+    else:
+        prev = updated[-1]
+        ts_delta = ts - float(prev["ts"])
+        rem_changed = abs(remaining_pct - float(prev["remaining_pct"])) > 1e-9
+        if ts_delta >= 20.0 or rem_changed:
+            should_append = True
+
+    if should_append:
+        updated.append({"ts": ts, "remaining_pct": remaining_pct, "reset_time": reset_time})
+        updated = updated[-MAX_HISTORY_SAMPLES:]
+        return updated, True
+    return updated, (len(updated) != len(samples))
+
+
+def compute_bucket_pace(
+    samples: list[dict[str, Any]],
+    *,
+    current_remaining_pct: float,
+    reset_time: str | None,
+    now: datetime | None = None,
+) -> BucketPace:
+    """Computes conservative burn rate and exhaustion warning with >=3 samples and >=300s span."""
+    if len(samples) < 3:
+        return BucketPace(burn_rate_pct_per_hr=0.0, projected_exhaust_seconds=None, pace_warning=False)
+
+    first_ts = float(samples[0]["ts"])
+    last_ts = float(samples[-1]["ts"])
+    span = last_ts - first_ts
+    first_rem = float(samples[0]["remaining_pct"])
+    last_rem = float(samples[-1]["remaining_pct"])
+    drop = first_rem - last_rem
+    if span < 300.0 or drop <= 0.0:
+        return BucketPace(burn_rate_pct_per_hr=0.0, projected_exhaust_seconds=None, pace_warning=False)
+
+    rate_per_sec = drop / span
+    burn_per_hr = round(rate_per_sec * 3600.0, 2)
+    eta_secs = max(0.0, current_remaining_pct) / rate_per_sec
+
+    ref_now = now or datetime.now(timezone.utc)
+    reset_dt = parse_iso_utc(reset_time)
+    secs_until_reset = (reset_dt - ref_now).total_seconds() if reset_dt is not None else None
+    pace_warning = bool(
+        secs_until_reset is not None
+        and secs_until_reset > 0.0
+        and eta_secs < secs_until_reset * 0.95
+    )
+    return BucketPace(
+        burn_rate_pct_per_hr=burn_per_hr,
+        projected_exhaust_seconds=round(eta_secs, 1),
+        pace_warning=pace_warning,
+    )
+
+
+def record_and_compute_pace(
+    snap: UsageSnapshot,
+    *,
+    cache_dir: Path | None = None,
+    now: datetime | None = None,
+) -> UsageSnapshot:
+    """Persists bounded quota history and populates pace_5h / pace_7d on the snapshot."""
+    if snap.quota_5h is None and snap.quota_7d is None:
+        return snap
+    cdir = cache_dir or _cache_dir()
+    history = load_quota_history(cdir)
+    now_dt = now or datetime.now(timezone.utc)
+    now_ts = now_dt.timestamp()
+    dirty = False
+
+    for key, bucket, attr in (("5h", snap.quota_5h, "pace_5h"), ("7d", snap.quota_7d, "pace_7d")):
+        if bucket is None:
+            continue
+        samples, changed = _append_bucket_sample(
+            history[key],
+            ts=now_ts,
+            remaining_pct=bucket.remaining_pct,
+            reset_time=bucket.reset_time,
+        )
+        history[key] = samples
+        dirty = dirty or changed
+        setattr(
+            snap,
+            attr,
+            compute_bucket_pace(
+                samples,
+                current_remaining_pct=bucket.remaining_pct,
+                reset_time=bucket.reset_time,
+                now=now_dt,
+            ),
+        )
+
+    if dirty:
+        try:
+            cdir.mkdir(parents=True, exist_ok=True)
+            path = _history_file(cdir)
+            tmp = cdir / f"history.{os.getpid()}.tmp"
+            tmp.write_text(json.dumps(history), encoding="utf-8")
+            tmp.replace(path)
+        except OSError:
+            pass
+    return snap
+
+
 def build_snapshot(
     stdin_payload: dict[str, Any] | None,
     quota_payload: dict[str, Any] | None,
     *,
     quota_source: str = "none",
     now: datetime | None = None,
+    track_history: bool = False,
+    cache_dir: Path | None = None,
 ) -> UsageSnapshot:
     s = stdin_payload or {}
     now_dt = now or datetime.now(timezone.utc)
@@ -727,7 +1086,7 @@ def build_snapshot(
         )
     )
 
-    return UsageSnapshot(
+    snap = UsageSnapshot(
         model_name=model_name,
         plan_tier=s.get("plan_tier"),
         effort=effort,
@@ -743,7 +1102,11 @@ def build_snapshot(
         quota_7d=b_7d,
         quota_source=effective_source,
         recorded_at=now_dt.isoformat(),
+        ctx_warning=bool(ctx_used_pct is not None and ctx_used_pct >= 85.0),
     )
+    if track_history:
+        record_and_compute_pace(snap, cache_dir=cache_dir, now=now_dt)
+    return snap
 
 
 def _compact_model_name(name: str, compact_level: int) -> str:
@@ -757,6 +1120,17 @@ def _compact_model_name(name: str, compact_level: int) -> str:
     return short
 
 
+def format_watch_telemetry(snap: UsageSnapshot) -> str:
+    """Formats compact burn-rate and ETA telemetry for --watch mode."""
+    items: list[str] = []
+    for label, pace in (("5h", snap.pace_5h), ("7d", snap.pace_7d)):
+        if pace is not None and pace.burn_rate_pct_per_hr > 0.0:
+            eta = _format_duration_secs(pace.projected_exhaust_seconds)
+            flag = "▲" if pace.pace_warning else ""
+            items.append(f"{label} burn ~{pace.burn_rate_pct_per_hr:.1f}%/hr ETA {eta}{flag}")
+    return " | ".join(items)
+
+
 def format_statusline(
     snap: UsageSnapshot,
     *,
@@ -767,18 +1141,36 @@ def format_statusline(
     bar_style: str = "gradient",
     theme: str | ThemePreset = "antigravity",
     columns: int | None = None,
+    bar_precision: str = "smooth",
+    output_format: str = "agy",
 ) -> str:
+    if output_format == "plain":
+        color = False
     preset = theme if isinstance(theme, ThemePreset) else resolve_theme(theme)
     cols = columns if columns is not None else _terminal_columns()
-    compact_level = 2 if cols < 78 else (1 if cols < 115 else 0)
+    if output_format == "tmux" and cols < 78:
+        compact_level = 1
+    else:
+        compact_level = 2 if cols < 78 else (1 if cols < 115 else 0)
     eff_width = min(bar_width, 4) if compact_level >= 1 else bar_width
 
-    sep = f" {DIM}│{RESET} " if (color and compact_level == 0) else (f"{DIM}│{RESET}" if color else (" | " if compact_level == 0 else "|"))
+    bold, dim, _, reset = _style_tokens(output_format)
+    sep = (
+        f" {dim}│{reset} "
+        if (color and compact_level == 0)
+        else (f"{dim}│{reset}" if color else (" | " if compact_level == 0 else "|"))
+    )
     parts: list[str] = []
 
     display_model = _compact_model_name(snap.model_name, compact_level)
     badge = f"✦ {display_model}" if color else display_model
-    model_str = colorize_gradient_text(badge, color=color, color_mode=color_mode, theme=preset)
+    model_str = colorize_gradient_text(
+        badge,
+        color=color,
+        color_mode=color_mode,
+        theme=preset,
+        output_format=output_format,
+    )
 
     pills: list[str] = []
     if snap.plan_tier and compact_level == 0:
@@ -789,14 +1181,15 @@ def format_statusline(
         pills.append(snap.mode)
     if pills:
         pill_txt = f"({'·'.join(pills)})"
-        model_str = f"{model_str} {DIM}{pill_txt}{RESET}" if color else f"{model_str} {pill_txt}"
+        model_str = f"{model_str} {dim}{pill_txt}{reset}" if color else f"{model_str} {pill_txt}"
     parts.append(model_str)
 
     if snap.ctx_used_pct is not None:
-        hue = _fg_rgb(usage_rgb(snap.ctx_used_pct, theme=preset), color_mode=color_mode) if color else ""
-        end_c = RESET if color else ""
+        hue = _fg_rgb(usage_rgb(snap.ctx_used_pct, theme=preset), color_mode=color_mode, output_format=output_format) if color else ""
+        end_c = reset if color else ""
+        ctx_warn = "▲" if (snap.ctx_warning or snap.ctx_used_pct >= 85.0) else ""
         if compact_level >= 2:
-            parts.append(f"ctx {BOLD if color else ''}{hue}{snap.ctx_used_pct:.0f}%{end_c}")
+            parts.append(f"ctx {bold if color else ''}{hue}{snap.ctx_used_pct:.0f}%{ctx_warn}{end_c}")
         else:
             bar = render_bar(
                 snap.ctx_used_pct,
@@ -806,16 +1199,18 @@ def format_statusline(
                 color_mode=color_mode,
                 bar_style=bar_style,
                 theme=preset,
+                precision=bar_precision,
+                output_format=output_format,
             )
             tok_hint = ""
             if cols >= 130 and snap.ctx_tokens is not None and snap.ctx_limit:
                 hint_txt = f" {format_compact_tokens(snap.ctx_tokens)}/{format_compact_tokens(snap.ctx_limit)}"
-                tok_hint = f"{DIM}{hint_txt}{RESET}" if color else hint_txt
-            parts.append(f"ctx {bar} {BOLD if color else ''}{hue}{snap.ctx_used_pct:.0f}%{end_c}{tok_hint}")
+                tok_hint = f"{dim}{hint_txt}{reset}" if color else hint_txt
+            parts.append(f"ctx {bar} {bold if color else ''}{hue}{snap.ctx_used_pct:.0f}%{ctx_warn}{end_c}{tok_hint}")
 
-    def _fmt_bucket(label: str, b: BucketMetric) -> str:
+    def _fmt_bucket(label: str, b: BucketMetric, pace: BucketPace | None) -> str:
         val = b.used_pct if mode == "used" else b.remaining_pct
-        hue = _fg_rgb(usage_rgb(b.used_pct, theme=preset), color_mode=color_mode) if color else ""
+        hue = _fg_rgb(usage_rgb(b.used_pct, theme=preset), color_mode=color_mode, output_format=output_format) if color else ""
         bar = render_bar(
             val,
             width=eff_width,
@@ -824,26 +1219,29 @@ def format_statusline(
             color_mode=color_mode,
             bar_style=bar_style,
             theme=preset,
+            precision=bar_precision,
+            output_format=output_format,
         )
         if compact_level == 0:
-            cd = f" {DIM}({b.countdown}){RESET}" if (b.countdown and color) else (f" ({b.countdown})" if b.countdown else "")
+            cd = f" {dim}({b.countdown}){reset}" if (b.countdown and color) else (f" ({b.countdown})" if b.countdown else "")
         else:
-            cd = f" {DIM}{b.countdown}{RESET}" if (b.countdown and color) else (f" {b.countdown}" if b.countdown else "")
-        end_c = RESET if color else ""
-        return f"{label} {bar} {BOLD if color else ''}{hue}{val:.0f}%{end_c}{cd}"
+            cd = f" {dim}{b.countdown}{reset}" if (b.countdown and color) else (f" {b.countdown}" if b.countdown else "")
+        warn = "▲" if (pace is not None and pace.pace_warning) else ""
+        end_c = reset if color else ""
+        return f"{label} {bar} {bold if color else ''}{hue}{val:.0f}%{warn}{end_c}{cd}"
 
     # Hide unavailable 5h/7d buckets cleanly (e.g., Workspace or API-key accounts)
     if snap.quota_5h is not None:
-        parts.append(_fmt_bucket("5h", snap.quota_5h))
+        parts.append(_fmt_bucket("5h", snap.quota_5h, snap.pace_5h))
     if snap.quota_7d is not None:
-        parts.append(_fmt_bucket("7d", snap.quota_7d))
+        parts.append(_fmt_bucket("7d", snap.quota_7d, snap.pace_7d))
 
     if snap.workspace_name and cols >= 96:
         loc = snap.workspace_name
         if snap.git_branch and cols >= 115:
             loc = f"{loc}:{snap.git_branch}"
-        accent = _fg_rgb(preset.accent_rgb, color_mode=color_mode) if color else ""
-        parts.append(f"{accent}{loc}{RESET}" if color else loc)
+        accent = _fg_rgb(preset.accent_rgb, color_mode=color_mode, output_format=output_format) if color else ""
+        parts.append(f"{accent}{loc}{reset}" if color else loc)
 
     return sep.join(parts)
 
@@ -957,7 +1355,14 @@ def run_doctor() -> int:
     return 0 if agy_bin else 1
 
 
-def list_themes_preview(*, color: bool = True, color_mode: str = "truecolor", bar_style: str = "gradient") -> int:
+def list_themes_preview(
+    *,
+    color: bool = True,
+    color_mode: str = "truecolor",
+    bar_style: str = "gradient",
+    bar_precision: str = "smooth",
+    output_format: str = "agy",
+) -> int:
     sample = UsageSnapshot(
         model_name="Gemini 4 Hydrogen",
         plan_tier="Pro",
@@ -976,6 +1381,8 @@ def list_themes_preview(*, color: bool = True, color_mode: str = "truecolor", ba
             bar_style=bar_style,
             theme=preset,
             columns=120,
+            bar_precision=bar_precision,
+            output_format=output_format,
         )
         print(f"{name:<12} {preset.description}")
         print(f"  {rendered}")
@@ -991,30 +1398,61 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--doctor", action="store_true", help="Check agy CLI, quota output, and cache health")
     parser.add_argument("--list-themes", action="store_true", help="Preview available color preset themes")
     parser.add_argument("--json", action="store_true", help="Emit structured JSON snapshot")
-    parser.add_argument("--mode", choices=("remaining", "used"), default=os.getenv("AGY_BAR_MODE", "remaining"))
-    parser.add_argument("--width", type=int, default=int(os.getenv("AGY_BAR_WIDTH", "6")))
+    parser.add_argument("--mode", choices=VALID_MODES, default=None)
+    parser.add_argument("--width", type=int, default=None)
     parser.add_argument("--no-color", action="store_true", help="Disable ANSI color codes")
     parser.add_argument(
         "--color-mode",
-        choices=("truecolor", "256"),
-        default=os.getenv("AGY_BAR_COLOR_MODE", "truecolor"),
+        choices=VALID_COLOR_MODES,
+        default=None,
         help="ANSI color depth (default: truecolor)",
     )
     parser.add_argument(
         "--bar-style",
-        choices=("gradient", "solid"),
-        default=os.getenv("AGY_BAR_STYLE", "gradient"),
+        choices=VALID_BAR_STYLES,
+        default=None,
         help="Bar fill style: gradient sweep or solid hue (default: gradient)",
+    )
+    parser.add_argument(
+        "--bar-precision",
+        choices=VALID_BAR_PRECISIONS,
+        default=None,
+        help="Bar block precision: smooth (1/8th sub-blocks) or coarse (default: smooth)",
     )
     parser.add_argument(
         "--theme",
         choices=tuple(THEME_PRESETS.keys()),
-        default=resolve_theme().name,
+        default=None,
         help="Color preset theme (default: antigravity)",
     )
+    parser.add_argument(
+        "--format",
+        choices=VALID_FORMATS,
+        default=None,
+        help="Output format: agy, tmux, starship, or plain (default: agy)",
+    )
+    parser.add_argument("--set-theme", choices=tuple(THEME_PRESETS.keys()), default=None, help="Persist theme to config.json")
+    parser.add_argument("--set-style", choices=VALID_BAR_STYLES, default=None, help="Persist bar_style to config.json")
+    parser.add_argument("--set-mode", choices=VALID_MODES, default=None, help="Persist mode to config.json")
+    parser.add_argument("--set-precision", choices=VALID_BAR_PRECISIONS, default=None, help="Persist bar_precision to config.json")
+    parser.add_argument("--set-format", choices=VALID_FORMATS, default=None, help="Persist format to config.json")
     parser.add_argument("--refresh-cache-only", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--sync-file", type=str, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
+
+    setter_map = {
+        "theme": args.set_theme,
+        "bar_style": args.set_style,
+        "mode": args.set_mode,
+        "bar_precision": args.set_precision,
+        "format": args.set_format,
+    }
+    updates = {k: v for k, v in setter_map.items() if v is not None}
+    if updates:
+        saved_path = save_config(updates)
+        summary = ", ".join(f"{k}={v}" for k, v in updates.items())
+        print(f"Saved {summary} to {saved_path}")
+        return 0
 
     if args.refresh_cache_only:
         refresh_quota_cache()
@@ -1032,14 +1470,27 @@ def main(argv: list[str] | None = None) -> int:
     if args.doctor:
         return run_doctor()
 
-    use_color = not args.no_color and os.getenv("NO_COLOR", "") == ""
+    settings = resolve_settings(args)
+    use_color = settings["format"] != "plain" and not args.no_color and os.getenv("NO_COLOR", "") == ""
     if args.list_themes:
-        return list_themes_preview(color=use_color, color_mode=args.color_mode, bar_style=args.bar_style)
+        return list_themes_preview(
+            color=use_color,
+            color_mode=settings["color_mode"],
+            bar_style=settings["bar_style"],
+            bar_precision=settings["bar_precision"],
+            output_format=settings["format"],
+        )
 
     ttl = float(os.getenv("AGY_USAGE_TTL_SECONDS", str(DEFAULT_CACHE_TTL_SECONDS)))
     cold_timeout = float(os.getenv("AGY_COLD_START_TIMEOUT_SECONDS", str(DEFAULT_COLD_START_TIMEOUT_SECONDS)))
 
-    def _emit_output(snap: UsageSnapshot, quota_payload: dict[str, Any] | None, *, cr: bool = False) -> None:
+    def _emit_output(
+        snap: UsageSnapshot,
+        quota_payload: dict[str, Any] | None,
+        *,
+        cr: bool = False,
+        watch_telemetry: bool = False,
+    ) -> None:
         if args.json:
             data = asdict(snap)
             if args.all_groups:
@@ -1051,12 +1502,14 @@ def main(argv: list[str] | None = None) -> int:
             return
         line = format_statusline(
             snap,
-            mode=args.mode,
-            bar_width=args.width,
+            mode=settings["mode"],
+            bar_width=settings["width"],
             color=use_color,
-            color_mode=args.color_mode,
-            bar_style=args.bar_style,
-            theme=args.theme,
+            color_mode=settings["color_mode"],
+            bar_style=settings["bar_style"],
+            theme=settings["theme"],
+            bar_precision=settings["bar_precision"],
+            output_format=settings["format"],
         )
         if args.all_groups and quota_payload:
             extras: list[str] = []
@@ -1066,6 +1519,10 @@ def main(argv: list[str] | None = None) -> int:
                 extras.append(f"[{gname}: 5h {s5}, 7d {s7}]")
             if extras:
                 line = f"{line}  {' '.join(extras)}"
+        if watch_telemetry:
+            telemetry = format_watch_telemetry(snap)
+            if telemetry:
+                line = f"{line}  [{telemetry}]"
         if cr:
             print(f"\r\033[K{line}", end="", flush=True)
         else:
@@ -1080,8 +1537,9 @@ def main(argv: list[str] | None = None) -> int:
                     {"cwd": os.getcwd()},
                     quota_payload,
                     quota_source="live" if quota_payload else "none",
+                    track_history=True,
                 )
-                _emit_output(snap, quota_payload, cr=not args.json)
+                _emit_output(snap, quota_payload, cr=not args.json, watch_telemetry=True)
                 maybe_sync_snapshot(snap, background=False)
                 time.sleep(interval)
         except KeyboardInterrupt:
@@ -1101,7 +1559,7 @@ def main(argv: list[str] | None = None) -> int:
             cold_start_timeout_seconds=cold_timeout,
         )
 
-    snap = build_snapshot(stdin_payload, quota_payload, quota_source=source)
+    snap = build_snapshot(stdin_payload, quota_payload, quota_source=source, track_history=True)
     maybe_sync_snapshot(snap, background=not args.once)
     _emit_output(snap, quota_payload, cr=False)
     return 0
