@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.13.16"
+
+      - name: Sync dependencies and run pytest
+        run: |
+          uv sync --locked --extra viewer
+          uv run pytest -v
+
+      - name: Build package and verify zero-dep CLI entrypoint
+        run: |
+          uv build
+          uv venv /tmp/cli-smoke
+          uv pip install --python /tmp/cli-smoke/bin/python dist/*.whl
+          /tmp/cli-smoke/bin/agy-usage-bar --help

@@ -1,0 +1,187 @@
+:root {
+  --ground: #F4F3EF;
+  --surface: #FFFFFF;
+  --ink: #09090B;
+  --ink-muted: #52525B;
+  --border: #18181B;
+  --hairline: #D4D4D8;
+  --blue: #4285F4;
+  --emerald: #15803D;
+  --gold: #B45309;
+  --red: #B91C1C;
+  --font-sans: "Inter", "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "JetBrains Mono", "SFMono-Regular", Consolas, monospace;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  background: var(--ground);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  line-height: 1.4;
+}
+
+.mono { font-family: var(--font-mono); }
+
+.masthead {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: end;
+  gap: 16px;
+  padding: 20px 24px 16px;
+  border-bottom: 2px solid var(--border);
+  background: var(--surface);
+}
+
+.kicker {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  color: var(--blue);
+  font-weight: 700;
+}
+
+h1 {
+  margin: 4px 0 0;
+  font-size: clamp(1.35rem, 2.5vw, 2rem);
+  letter-spacing: -0.02em;
+  font-weight: 800;
+}
+
+h2 {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.1em;
+  font-weight: 700;
+}
+
+.masthead-right { display: flex; gap: 20px; }
+.meta-cell { display: flex; flex-direction: column; gap: 2px; }
+.meta-label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: var(--ink-muted);
+}
+
+.telemetry-strip {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  border-bottom: 2px solid var(--border);
+  background: var(--surface);
+}
+
+.metric-cell {
+  padding: 12px 16px;
+  border-right: 1px solid var(--hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.metric-cell:last-child { border-right: none; }
+.metric-cell strong { font-size: 14px; font-weight: 700; }
+
+.control-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: end;
+  justify-content: space-between;
+  padding: 14px 24px;
+  border-bottom: 2px solid var(--border);
+  background: var(--ground);
+}
+
+.field { display: flex; flex-direction: column; gap: 4px; min-width: 260px; }
+.field label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+
+input, button {
+  min-height: 40px;
+  border-radius: 2px;
+  border: 1.5px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+input { padding: 0 10px; background: var(--surface); color: var(--ink); }
+
+button {
+  padding: 0 16px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+}
+
+.btn-primary { background: var(--ink); color: var(--surface); }
+.btn-primary:hover { background: var(--blue); border-color: var(--blue); }
+
+.container { padding: 16px 24px 28px; }
+
+.panel {
+  background: var(--surface);
+  border: 2px solid var(--border);
+  border-radius: 2px;
+}
+
+.panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 14px;
+  border-bottom: 2px solid var(--border);
+  background: var(--ground);
+}
+
+.stack { padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+
+.card {
+  border: 1.5px solid var(--border);
+  border-radius: 2px;
+  padding: 10px 12px;
+  background: var(--surface);
+}
+
+.card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+.badge {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+}
+
+.badge.ok { background: var(--emerald); color: #FFFFFF; border-color: var(--emerald); }
+.badge.warn { background: var(--gold); color: #FFFFFF; border-color: var(--gold); }
+.badge.crit { background: var(--red); color: #FFFFFF; border-color: var(--red); }
+.badge.muted { background: var(--ground); color: var(--ink); }
+
+.card-body { font-size: 13px; word-break: break-word; }
+.empty-note { font-family: var(--font-mono); font-size: 12px; color: var(--ink-muted); }
+
+@media (max-width: 900px) {
+  .telemetry-strip { grid-template-columns: repeat(2, 1fr); }
+}
+
+@media (max-width: 600px) {
+  .telemetry-strip { grid-template-columns: 1fr; }
+}

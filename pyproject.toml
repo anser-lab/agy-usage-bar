@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agy-usage-bar"
+version = "0.2.0"
+description = "Vibrant, dynamic Antigravity CLI (agy) usage status bar with optional FastAPI telemetry viewer"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+authors = [
+    { name = "anser-lab", email = "hello.anser@gmail.com" },
+]
+keywords = ["antigravity", "agy", "cli", "statusline", "usage", "quota"]
+dependencies = []
+
+[project.optional-dependencies]
+viewer = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "pydantic>=2.9.0",
+]
+
+[project.scripts]
+agy-usage-bar = "agy_usage_bar:main"
+
+[project.urls]
+Homepage = "https://github.com/anser-lab/agy-usage-bar"
+Repository = "https://github.com/anser-lab/agy-usage-bar"
+Issues = "https://github.com/anser-lab/agy-usage-bar/issues"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3.0",
+    "httpx>=0.27.0",
+]
+
+[tool.setuptools]
+py-modules = ["agy_usage_bar", "api", "db", "observability", "schemas"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

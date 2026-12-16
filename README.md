@@ -1,0 +1,113 @@
+# agy-usage-bar
+
+A fast, zero-dependency usage status bar and terminal watcher for the **Google Antigravity CLI (`agy`)**, inspired by [`bhutano/claude-usage-bar`](https://github.com/bhutano/claude-usage-bar).
+
+Renders live **context window (`ctx`)**, **5-hour session (`5h`)**, and **7-day weekly (`7d`)** quota bars with reset countdowns, model/effort/mode pills, and git branch detection — shifting dynamically across vibrant Antigravity colors as quota is consumed.
+
+## Features
+
+- **Zero external runtime dependencies:** Core CLI ([`agy_usage_bar.py`](agy_usage_bar.py)) uses Python 3.11+ standard library only.
+- **Vibrant Antigravity palette:**
+  - `✦ Model` badge renders with the Antigravity spectrum gradient (`#4285F4` → `#22D3EE` → `#34D399` → `#FBBC05` → `#EA4335`).
+  - Usage bars shift smoothly across Emerald → Cyan → Google Blue → Vivid Gold → Tangerine → Coral Red as consumption increases.
+  - Toggleable bar fill style (`--bar-style gradient|solid`, default `gradient`) and color depth (`--color-mode truecolor|256`).
+- **Non-blocking quota caching:**
+  - `ctx %`, model, `effort · mode`, and git branch update immediately from `agy`'s `statusLine` `stdin` payload.
+  - `5h` and `7d` quotas cache `agy usage --json` in `~/.cache/agy-usage-bar/quota.json` (`25s` default TTL, `15s` lockfile guard) with a bounded `3.5s` cold-start fetch and detached async background refreshes thereafter.
+  - Gracefully omits `5h`/`7d` when unavailable (e.g., Google Workspace or raw `GEMINI_API_KEY` accounts).
+- **Split-screen responsive:** Inspects ancestor PTY descriptors to auto-compact bars and labels at `< 115` and `< 78` columns so `ctx`, `5h`, and `7d` stay visible in split panes.
+- **Optional FastAPI + SQLite telemetry viewer (`[viewer]`):** Sync cross-project CLI snapshots to a local strict-CSP web monitor.
+
+## Installation
+
+### Option 1: Install via `uv` (Zero-dependency CLI)
+
+```bash
+uv tool install git+https://github.com/anser-lab/agy-usage-bar
+```
+
+Then inside `agy`, run:
+
+```text
+/statusline agy-usage-bar
+```
+
+### Option 2: Clone & Configure `agy` Automatically
+
+```bash
+git clone https://github.com/anser-lab/agy-usage-bar.git
+cd agy-usage-bar
+bash install_statusline.sh --configure-agy
+```
+
+*(Creates `~/.local/bin/agy-usage-bar`, backs up `~/.gemini/antigravity-cli/settings.json`, sets `statusLine`, and primes the quota cache.)*
+
+To uninstall the symlink:
+
+```bash
+bash install_statusline.sh --uninstall
+```
+
+## Standalone CLI Usage
+
+```bash
+# Check agy CLI, quota output, and cache health
+agy-usage-bar --doctor
+
+# Print once with live quota fetch
+agy-usage-bar --once
+
+# Watch live updates in any terminal every 10 seconds
+agy-usage-bar --watch 10
+
+# Include all model quota groups or emit JSON
+agy-usage-bar --once --all-groups
+agy-usage-bar --once --json
+
+# Toggle solid-hue bars, used-% mode, or 256-color fallback
+agy-usage-bar --once --bar-style solid --mode used --color-mode 256
+```
+
+### Environment Variables
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `AGY_BAR_STYLE` | `gradient` | Bar fill style (`gradient` or `solid`) |
+| `AGY_BAR_MODE` | `remaining` | Quota bar display (`remaining` or `used`) |
+| `AGY_BAR_WIDTH` | `6` | Default bar width in wide terminals |
+| `AGY_BAR_COLOR_MODE` | `truecolor` | ANSI color depth (`truecolor` or `256`) |
+| `AGY_USAGE_TTL_SECONDS` | `25` | Cache TTL before triggering async quota refresh |
+| `AGY_COLD_START_TIMEOUT_SECONDS` | `3.5` | Max wait on cold-start cache miss |
+| `AGY_USAGE_CACHE_DIR` | `~/.cache/agy-usage-bar` | Cache and lockfile directory |
+| `AGY_USAGE_SYNC_URL` | *(unset)* | Optional `POST /usage/snapshots` endpoint |
+| `AGY_USAGE_SYNC_API_KEY` | *(unset)* | Optional `X-API-Key` header for remote sync |
+| `NO_COLOR` | *(unset)* | Set non-empty to disable ANSI colors |
+
+## Optional Cross-Project Web Viewer
+
+Install with the `[viewer]` extra and start the single-worker FastAPI server:
+
+```bash
+uv sync --extra viewer
+uv run uvicorn api:app --host 127.0.0.1 --port 8000 --workers 1
+```
+
+Enable background snapshot syncing in your shell profile (`~/.bashrc` / `~/.zshrc`):
+
+```bash
+export AGY_USAGE_SYNC_URL="http://127.0.0.1:8000/usage/snapshots"
+```
+
+Open `http://127.0.0.1:8000` to view active workspaces, models, context usage, `5h`/`7d` quotas, and snapshot history across projects. Non-loopback binds (`BIND_HOST=0.0.0.0`) fail closed unless `API_KEY` or `TENANT_API_KEYS` is set.
+
+## Development & Testing
+
+```bash
+uv sync --extra viewer
+uv run pytest -v
+uv build
+```
+
+## License
+
+[MIT](LICENSE)

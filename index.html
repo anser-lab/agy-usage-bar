@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AGY USAGE // CLI MONITOR</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="masthead">
+    <div class="masthead-left">
+      <span class="kicker">ANTIGRAVITY CLI // CROSS-PROJECT TELEMETRY</span>
+      <h1>AGY USAGE MONITOR</h1>
+    </div>
+    <div class="masthead-right">
+      <div class="meta-cell">
+        <span class="meta-label">UTC CLOCK</span>
+        <span id="utcClock" class="mono">--:--:--Z</span>
+      </div>
+      <div class="meta-cell">
+        <span class="meta-label">SYNC STATUS</span>
+        <span id="syncState" class="mono status-tag">POLLING</span>
+      </div>
+    </div>
+  </header>
+
+  <section class="telemetry-strip" aria-label="Active Antigravity CLI Metrics">
+    <div class="metric-cell">
+      <span class="meta-label">WORKSPACE / MODEL</span>
+      <strong id="cliWorkspace" class="mono">IDLE // --</strong>
+    </div>
+    <div class="metric-cell">
+      <span class="meta-label">EFFORT / MODE</span>
+      <strong id="cliMode" class="mono">--</strong>
+    </div>
+    <div class="metric-cell">
+      <span class="meta-label">CONTEXT WINDOW USED</span>
+      <strong id="cliContext" class="mono">--</strong>
+    </div>
+    <div class="metric-cell">
+      <span class="meta-label">5H / 7D QUOTA LEFT</span>
+      <strong id="cliQuotas" class="mono">-- / --</strong>
+    </div>
+  </section>
+
+  <section class="control-bar" aria-label="Viewer Controls">
+    <div class="field field-key">
+      <label for="apiKey">X-API-KEY (OPTIONAL ON LOOPBACK)</label>
+      <input id="apiKey" type="password" placeholder="enter key if remote" autocomplete="off" />
+    </div>
+    <div class="actions">
+      <button id="refreshBtn" class="btn-primary" type="button">REFRESH NOW</button>
+    </div>
+  </section>
+
+  <main class="container">
+    <section class="panel">
+      <div class="panel-head">
+        <h2>RECENT CLI SNAPSHOTS ACROSS PROJECTS</h2>
+        <span id="historyCount" class="mono">0 RECORDS</span>
+      </div>
+      <div id="historyBox" class="stack"></div>
+    </section>
+  </main>
+
+  <script src="/static/app.js" defer></script>
+</body>
+</html>
