@@ -4,6 +4,8 @@ A fast, zero-dependency usage status bar and terminal watcher for the **Google A
 
 Renders live **context window (`ctx`)**, **5-hour session (`5h`)**, and **7-day weekly (`7d`)** quota bars with reset countdowns, model/effort/mode pills, and git branch detection — shifting dynamically across vibrant Antigravity colors as quota is consumed.
 
+![agy-usage-bar status line preview](assets/statusline-preview.png)
+
 ## Features
 
 - **Zero external runtime dependencies:** Core CLI ([`agy_usage_bar.py`](agy_usage_bar.py)) uses Python 3.11+ standard library only.
@@ -17,6 +19,28 @@ Renders live **context window (`ctx`)**, **5-hour session (`5h`)**, and **7-day 
   - Gracefully omits `5h`/`7d` when unavailable (e.g., Google Workspace or raw `GEMINI_API_KEY` accounts).
 - **Split-screen responsive:** Inspects ancestor PTY descriptors to auto-compact bars and labels at `< 115` and `< 78` columns so `ctx`, `5h`, and `7d` stay visible in split panes.
 - **Optional FastAPI + SQLite telemetry viewer (`[viewer]`):** Sync cross-project CLI snapshots to a local strict-CSP web monitor.
+
+## Color Themes & Bar Styles
+
+Five built-in palettes work in both `gradient` (default) and `solid` bar fill modes:
+
+![agy-usage-bar color themes gallery](assets/themes-gallery.png)
+
+```bash
+# Preview all themes in your terminal
+agy-usage-bar --list-themes
+
+# Switch theme or toggle solid vs gradient fill
+agy-usage-bar --once --theme cyberpunk
+agy-usage-bar --once --theme ocean --bar-style solid
+```
+
+To set defaults for `agy`'s status line, export `AGY_BAR_THEME` or `AGY_BAR_STYLE` in your shell profile (`~/.bashrc` / `~/.zshrc`):
+
+```bash
+export AGY_BAR_THEME="cyberpunk"   # antigravity | traffic | cyberpunk | ocean | mono
+export AGY_BAR_STYLE="gradient"    # gradient | solid
+```
 
 ## Installation
 
@@ -49,6 +73,8 @@ bash install_statusline.sh --uninstall
 ```
 
 ## Standalone CLI Usage
+
+![agy-usage-bar standalone CLI output](assets/cli-usage.png)
 
 ```bash
 # Check agy CLI, quota output, and cache health
